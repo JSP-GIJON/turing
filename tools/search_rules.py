@@ -150,6 +150,11 @@ def _get_collection():
     return _collection
 
 
+def warmup_rules_search() -> None:
+    """Preload the vector store and embedding model to avoid first-call latency."""
+    _get_collection()
+
+
 def search_rules(query: str, n_results: int = 5) -> list[dict]:
     """
     Busca reglas relevantes para la consulta dada.

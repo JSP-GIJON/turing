@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import socket
 from types import SimpleNamespace
 
 import pytest
@@ -62,6 +63,30 @@ def test_get_card_details_by_name(mocker):
 	result = sc.get_card_details(name="Ninja of the Deep Hours")
 	assert result is not None
 	assert result["name"] == "Ninja of the Deep Hours"
+
+
+def test_get_card_details_by_multiverse_id_uses_http_wrapper(mocker):
+	from tools import search_cards as sc
+
+	mocker.patch.object(
+		sc,
+		"_request_json",
+		return_value={"card": {"id": "x", "name": "Lightning Bolt", "multiverseid": 123}},
+	)
+
+	result = sc.get_card_details(multiverse_id=123)
+	assert result is not None
+	assert result["name"] == "Lightning Bolt"
+	assert result["multiverse_id"] == 123
+
+
+def test_request_json_raises_timeout_error(mocker):
+	from tools import search_cards as sc
+
+	mocker.patch.object(sc, "urlopen", side_effect=socket.timeout("timed out"))
+
+	with pytest.raises(TimeoutError, match="did not respond within"):
+		sc._request_json("https://example.test/cards")
 
 
 def test_get_card_details_requires_identifier():

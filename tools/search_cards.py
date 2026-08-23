@@ -10,11 +10,19 @@ Objetivos:
 
 from __future__ import annotations
 
+import json
+import os
+import socket
 from typing import Iterable
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 from mtgsdk import Card
+from mtgsdk.config import __endpoint__
 
 VALID_COLORS = {"W", "U", "B", "R", "G"}
+DEFAULT_HTTP_TIMEOUT_SECONDS = float(os.getenv("MTG_CARD_API_TIMEOUT_SECONDS", "10"))
 
 
 def _normalize_csv(value: str | list[str] | None) -> str | None:
@@ -38,13 +46,46 @@ def _normalize_colors(value: str | list[str] | None) -> str | None:
 	return ",".join(normalized) if normalized else None
 
 
+def _request_json(url: str, params: dict | None = None) -> dict:
+	request_url = url
+	if params:
+		request_url = f"{url}?{urlencode(params)}"
+
+	request = Request(request_url, headers={"User-Agent": "Mozilla/5.0"})
+	try:
+		with urlopen(request, timeout=DEFAULT_HTTP_TIMEOUT_SECONDS) as response:
+			return json.loads(response.read().decode("utf-8"))
+	except HTTPError as exc:
+		body = exc.read().decode("utf-8", errors="replace")
+		raise RuntimeError(f"MTG card API HTTP {exc.code}: {body}") from exc
+	except (URLError, socket.timeout, TimeoutError) as exc:
+		raise TimeoutError(
+			f"MTG card API did not respond within {DEFAULT_HTTP_TIMEOUT_SECONDS:g}s"
+		) from exc
+
+
+def _build_params(**kwargs) -> dict:
+	return {key: value for key, value in kwargs.items() if value is not None}
+
+
 def _query_cards(**kwargs):
-	query = Card.where()
-	for key, value in kwargs.items():
-		if value is None:
-			continue
-		query = query.where(**{key: value})
-	return query.all()
+	params = _build_params(**kwargs)
+	url = f"{__endpoint__}/{Card.RESOURCE}"
+	page = int(params.get("page", 1))
+	fetch_all = "page" not in params
+	results = []
+
+	while True:
+		params["page"] = page
+		response = _request_json(url, params).get(Card.RESOURCE, [])
+		if not response:
+			break
+		results.extend(Card(item) for item in response)
+		if not fetch_all:
+			break
+		page += 1
+
+	return results
 
 
 def _card_to_dict(card) -> dict:
@@ -131,7 +172,10 @@ def get_card_details(*, name: str | None = None, multiverse_id: int | None = Non
 		raise ValueError("Debes indicar name o multiverse_id")
 
 	if multiverse_id is not None:
-		card = Card.find(multiverse_id)
+		url = f"{__endpoint__}/{Card.RESOURCE}/{multiverse_id}"
+		response = _request_json(url)
+		card_data = response.get(Card.RESOURCE[:-1])
+		card = Card(card_data) if card_data else None
 		return _card_to_dict(card) if card else None
 
 	cards = _query_cards(name=name, pageSize=1)

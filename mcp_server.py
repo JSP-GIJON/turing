@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import logging
+
 from fastmcp import FastMCP
 
 from tools.search_cards import get_card_details, search_cards
-from tools.search_rules import search_rules
+from tools.search_rules import search_rules, warmup_rules_search
 
 server = FastMCP("mtg-helper")
+logger = logging.getLogger(__name__)
 
 
 @server.tool()
@@ -54,4 +57,8 @@ def mtg_get_card_details(name: str | None = None, multiverse_id: int | None = No
 
 
 if __name__ == "__main__":
+    try:
+        warmup_rules_search()
+    except Exception:
+        logger.exception("Failed to warm up mtg_search_rules; continuing without preload")
     server.run()
