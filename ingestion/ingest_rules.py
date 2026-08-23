@@ -26,8 +26,9 @@ load_dotenv()
 # ── Configuración ──────────────────────────────────────────────────────────────
 VECTOR_STORE_PATH = Path(__file__).parent.parent / "vector_store"
 COLLECTION_NAME = "magic_rules"
-# Modelo multilingüe (español + inglés), ~270MB, se descarga una sola vez
-EMBEDDING_MODEL = "paraphrase-multilingual-MiniLM-L12-v2"
+# Modelo ligero por defecto para acelerar demo/local setup.
+# Se puede sobrescribir por CLI con --embedding-model.
+DEFAULT_EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 
 # Detecta el inicio de una regla: 100. / 100.1 / 100.1a
 RULE_PATTERN = re.compile(r"^(\d{3,}(?:\.\d+[a-z]?)?)\s+\S", re.MULTILINE)
@@ -89,6 +90,7 @@ def chunk_by_rule(text: str) -> list[dict]:
 
         chunks.append(
             {
+                "chunk_id": f"{rule_id}__{start}",
                 "rule_id": rule_id,
                 "section": get_section(rule_id),
                 "text": rule_text,
@@ -99,14 +101,9 @@ def chunk_by_rule(text: str) -> list[dict]:
     return chunks
 
 
-def ingest(pdf_path: Path) -> None:
+def ingest(pdf_path: Path, embedding_model: str, batch_size: int) -> None:
     if not pdf_path.exists():
         print(f"[ERROR] PDF no encontrado: {pdf_path}", file=sys.stderr)
-        sys.exit(1)
-
-    api_key = os.getenv("GITHUB_TOKEN")
-    if not api_key:
-        print("[ERROR] GITHUB_TOKEN no está definida en .env", file=sys.stderr)
         sys.exit(1)
 
     print(f"[1/4] Extrayendo texto de {pdf_path.name}...")
@@ -122,8 +119,9 @@ def ingest(pdf_path: Path) -> None:
 
     client = chromadb.PersistentClient(path=str(VECTOR_STORE_PATH))
 
+    print(f"      Cargando modelo de embeddings: {embedding_model}")
     ef = embedding_functions.SentenceTransformerEmbeddingFunction(
-        model_name=EMBEDDING_MODEL,
+        model_name=embedding_model,
     )
 
     # Si ya existe la colección, la eliminamos para re-ingestar limpio
@@ -139,15 +137,15 @@ def ingest(pdf_path: Path) -> None:
     )
 
     print("[4/4] Generando embeddings e indexando (puede tardar unos minutos)...")
-    # Procesamos en lotes para no saturar la API
-    batch_size = 100
+    # Procesamos en lotes para controlar memoria/tiempo en CPU local
     for i in range(0, len(chunks), batch_size):
         batch = chunks[i : i + batch_size]
         collection.add(
-            ids=[c["rule_id"] for c in batch],
+            ids=[c["chunk_id"] for c in batch],
             documents=[c["text"] for c in batch],
             metadatas=[
                 {
+                    "chunk_id": c["chunk_id"],
                     "rule_id": c["rule_id"],
                     "section": c["section"],
                     "source": c["source"],
@@ -168,5 +166,20 @@ if __name__ == "__main__":
         default=Path(__file__).parent.parent / "data" / "reglas.pdf",
         help="Ruta al PDF del reglamento (default: data/reglas.pdf)",
     )
+    parser.add_argument(
+        "--embedding-model",
+        type=str,
+        default=DEFAULT_EMBEDDING_MODEL,
+        help=(
+            "Modelo sentence-transformers a usar. "
+            "Default: all-MiniLM-L6-v2"
+        ),
+    )
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=80,
+        help="Tamano de lote para indexado (default: 80)",
+    )
     args = parser.parse_args()
-    ingest(args.pdf)
+    ingest(args.pdf, args.embedding_model, args.batch_size)

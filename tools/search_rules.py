@@ -19,7 +19,7 @@ load_dotenv()
 
 VECTOR_STORE_PATH = Path(__file__).parent.parent / "vector_store"
 COLLECTION_NAME = "magic_rules"
-EMBEDDING_MODEL = "paraphrase-multilingual-MiniLM-L12-v2"
+EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 
 _client: Optional[chromadb.PersistentClient] = None
 _collection = None
