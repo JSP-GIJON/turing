@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import time
+
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
 
+from logging_utils import bind_trace_id, clear_trace_id, setup_logging
 from tools.search_cards import get_card_details, search_cards
 from tools.search_rules import search_rules
 
+logger = setup_logging(name="mtg_helper")
 app = FastAPI(title="MTG Helper Demo", version="0.1.0")
 
 
@@ -15,72 +19,226 @@ class RouteRequest(BaseModel):
 
 @app.get("/health")
 def health() -> dict:
-	return {"status": "ok"}
+    trace_id, token = bind_trace_id()
+    logger.info(
+        "health_check",
+        extra={
+            "event": "health_check",
+            "component": "api",
+            "path": "/health",
+            "method": "GET",
+            "trace_id": trace_id,
+            "status": "ok",
+        },
+    )
+    clear_trace_id(token)
+    return {"status": "ok"}
 
 
 @app.get("/rules/search")
 def rules_search(q: str = Query(..., min_length=2), n_results: int = 5) -> dict:
-	try:
-		return {"results": search_rules(q, n_results=n_results)}
-	except Exception as exc:
-		raise HTTPException(status_code=500, detail=f"rules search failed: {exc}") from exc
+    trace_id, token = bind_trace_id()
+    start = time.perf_counter()
+    logger.info(
+        "rules_search_requested",
+        extra={
+            "event": "rules_search_requested",
+            "component": "api",
+            "path": "/rules/search",
+            "method": "GET",
+            "query": q,
+            "n_results": n_results,
+            "trace_id": trace_id,
+        },
+    )
+    try:
+        results = search_rules(q, n_results=n_results)
+        logger.info(
+            "rules_search_finished",
+            extra={
+                "event": "rules_search_finished",
+                "component": "api",
+                "trace_id": trace_id,
+                "hit_count": len(results),
+                "rule_ids": [r["rule_id"] for r in results[:5]],
+                "latency_ms": round((time.perf_counter() - start) * 1000, 2),
+                "status": "success",
+            },
+        )
+        return {"results": results}
+    except Exception as exc:
+        logger.exception(
+            "rules_search_error",
+            extra={
+                "event": "rules_search_error",
+                "component": "api",
+                "trace_id": trace_id,
+                "query": q,
+                "status": "error",
+                "error": str(exc),
+            },
+        )
+        raise HTTPException(status_code=500, detail=f"rules search failed: {exc}") from exc
+    finally:
+        clear_trace_id(token)
 
 
 @app.get("/cards/search")
 def cards_search(
-	name: str | None = None,
-	colors: str | None = None,
-	types: str | None = None,
-	subtypes: str | None = None,
-	cmc: int | None = None,
-	cmc_lt: int | None = None,
-	page_size: int = 50,
+    name: str | None = None,
+    colors: str | None = None,
+    types: str | None = None,
+    subtypes: str | None = None,
+    cmc: int | None = None,
+    cmc_lt: int | None = None,
+    page_size: int = 50,
 ) -> dict:
-	try:
-		cards = search_cards(
-			name=name,
-			colors=colors,
-			types=types,
-			subtypes=subtypes,
-			cmc=cmc,
-			cmc_lt=cmc_lt,
-			page_size=page_size,
-		)
-		return {"count": len(cards), "results": cards}
-	except ValueError as exc:
-		raise HTTPException(status_code=400, detail=str(exc)) from exc
-	except Exception as exc:
-		raise HTTPException(status_code=500, detail=f"cards search failed: {exc}") from exc
+    trace_id, token = bind_trace_id()
+    logger.info(
+        "cards_search_requested",
+        extra={
+            "event": "cards_search_requested",
+            "component": "api",
+            "path": "/cards/search",
+            "method": "GET",
+            "query": name,
+            "trace_id": trace_id,
+            "status": "start",
+        },
+    )
+    try:
+        cards = search_cards(
+            name=name,
+            colors=colors,
+            types=types,
+            subtypes=subtypes,
+            cmc=cmc,
+            cmc_lt=cmc_lt,
+            page_size=page_size,
+        )
+        logger.info(
+            "cards_search_finished",
+            extra={
+                "event": "cards_search_finished",
+                "component": "api",
+                "trace_id": trace_id,
+                "hit_count": len(cards),
+                "status": "success",
+            },
+        )
+        return {"count": len(cards), "results": cards}
+    except ValueError as exc:
+        logger.warning(
+            "cards_search_validation_error",
+            extra={
+                "event": "cards_search_validation_error",
+                "component": "api",
+                "trace_id": trace_id,
+                "error": str(exc),
+                "status": "validation_error",
+            },
+        )
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception(
+            "cards_search_error",
+            extra={
+                "event": "cards_search_error",
+                "component": "api",
+                "trace_id": trace_id,
+                "error": str(exc),
+                "status": "error",
+            },
+        )
+        raise HTTPException(status_code=500, detail=f"cards search failed: {exc}") from exc
+    finally:
+        clear_trace_id(token)
 
 
 @app.get("/cards/detail")
 def card_detail(name: str | None = None, multiverse_id: int | None = None) -> dict:
-	try:
-		card = get_card_details(name=name, multiverse_id=multiverse_id)
-	except ValueError as exc:
-		raise HTTPException(status_code=400, detail=str(exc)) from exc
-	except Exception as exc:
-		raise HTTPException(status_code=500, detail=f"card detail failed: {exc}") from exc
+    trace_id, token = bind_trace_id()
+    try:
+        card = get_card_details(name=name, multiverse_id=multiverse_id)
+    except ValueError as exc:
+        logger.warning(
+            "card_detail_validation_error",
+            extra={
+                "event": "card_detail_validation_error",
+                "component": "api",
+                "trace_id": trace_id,
+                "error": str(exc),
+                "status": "validation_error",
+            },
+        )
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception(
+            "card_detail_error",
+            extra={
+                "event": "card_detail_error",
+                "component": "api",
+                "trace_id": trace_id,
+                "error": str(exc),
+                "status": "error",
+            },
+        )
+        raise HTTPException(status_code=500, detail=f"card detail failed: {exc}") from exc
 
-	if card is None:
-		raise HTTPException(status_code=404, detail="Card not found")
-	return {"result": card}
+    if card is None:
+        logger.warning(
+            "card_detail_not_found",
+            extra={
+                "event": "card_detail_not_found",
+                "component": "api",
+                "trace_id": trace_id,
+                "status": "not_found",
+            },
+        )
+        raise HTTPException(status_code=404, detail="Card not found")
+    logger.info(
+        "card_detail_finished",
+        extra={
+            "event": "card_detail_finished",
+            "component": "api",
+            "trace_id": trace_id,
+            "status": "success",
+        },
+    )
+    clear_trace_id(token)
+    return {"result": card}
 
 
 @app.post("/route")
 def route_query(payload: RouteRequest) -> dict:
-	"""
-	Router heuristico minimo para demo:
-	- Si el texto parece de busqueda de carta, ruta card_search.
-	- Si menciona nombres concretos/interaccion, ruta rules_interaction.
-	- En duda, ruta rules_interaction.
-	"""
-	q = payload.query.lower()
-	search_signals = ["busco", "buscar", "carta", "coste", "cmc", "color", "warrior", "guerrero"]
-	interaction_signals = ["si", "entonces", "interaccion", "ninjutsu", "first strike", "dañar primero"]
+    """
+    Router heuristico minimo para demo:
+    - Si el texto parece de busqueda de carta, ruta card_search.
+    - Si menciona nombres concretos/interaccion, ruta rules_interaction.
+    - En duda, ruta rules_interaction.
+    """
+    trace_id, token = bind_trace_id()
+    q = payload.query.lower()
+    search_signals = ["busco", "buscar", "carta", "coste", "cmc", "color", "warrior", "guerrero"]
+    interaction_signals = ["si", "entonces", "interaccion", "ninjutsu", "first strike", "dañar primero"]
 
-	if any(s in q for s in search_signals):
-		return {"route": "card_search"}
-	if any(s in q for s in interaction_signals):
-		return {"route": "rules_interaction"}
-	return {"route": "rules_interaction"}
+    if any(s in q for s in search_signals):
+        route = "card_search"
+    elif any(s in q for s in interaction_signals):
+        route = "rules_interaction"
+    else:
+        route = "rules_interaction"
+
+    logger.info(
+        "route_decision",
+        extra={
+            "event": "route_decision",
+            "component": "router",
+            "query": payload.query,
+            "route": route,
+            "trace_id": trace_id,
+            "status": "success",
+        },
+    )
+    clear_trace_id(token)
+    return {"route": route}

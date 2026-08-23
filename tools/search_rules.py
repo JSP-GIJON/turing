@@ -8,6 +8,7 @@ El agente NUNCA debe inventar números de regla: solo puede citar los que
 devuelva esta función.
 """
 
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -15,6 +16,9 @@ import chromadb
 from chromadb.utils import embedding_functions
 from dotenv import load_dotenv
 
+from logging_utils import bind_trace_id, clear_trace_id, setup_logging
+
+logger = setup_logging(name="mtg_helper.tools.search_rules")
 load_dotenv()
 
 VECTOR_STORE_PATH = Path(__file__).parent.parent / "vector_store"
@@ -55,32 +59,72 @@ def search_rules(query: str, n_results: int = 5) -> list[dict]:
             - score    (float): similitud coseno [0, 1], mayor = más relevante
             - source   (str): "Magic Comprehensive Rules 2026-04-17"
     """
-    collection = _get_collection()
-
-    results = collection.query(
-        query_texts=[query],
-        n_results=n_results,
-        include=["documents", "metadatas", "distances"],
+    trace_id, token = bind_trace_id()
+    start = time.perf_counter()
+    logger.info(
+        "rules_search_started",
+        extra={
+            "event": "rules_search_started",
+            "component": "search_rules",
+            "query": query,
+            "n_results": n_results,
+            "trace_id": trace_id,
+        },
     )
+    try:
+        collection = _get_collection()
 
-    output = []
-    for doc, meta, dist in zip(
-        results["documents"][0],
-        results["metadatas"][0],
-        results["distances"][0],
-    ):
-        # ChromaDB devuelve distancia coseno [0,2]; convertimos a similitud [0,1]
-        score = round(1 - dist / 2, 4)
-        output.append(
-            {
-                "rule_id": meta["rule_id"],
-                "section": meta["section"],
-                "text": doc,
-                "score": score,
-                "source": meta["source"],
-            }
+        results = collection.query(
+            query_texts=[query],
+            n_results=n_results,
+            include=["documents", "metadatas", "distances"],
         )
 
-    # Ordenar de mayor a menor similitud
-    output.sort(key=lambda x: x["score"], reverse=True)
-    return output
+        output = []
+        for doc, meta, dist in zip(
+            results["documents"][0],
+            results["metadatas"][0],
+            results["distances"][0],
+        ):
+            # ChromaDB devuelve distancia coseno [0,2]; convertimos a similitud [0,1]
+            score = round(1 - dist / 2, 4)
+            output.append(
+                {
+                    "rule_id": meta["rule_id"],
+                    "section": meta["section"],
+                    "text": doc,
+                    "score": score,
+                    "source": meta["source"],
+                }
+            )
+
+        output.sort(key=lambda x: x["score"], reverse=True)
+        logger.info(
+            "rules_search_completed",
+            extra={
+                "event": "rules_search_completed",
+                "component": "search_rules",
+                "query": query,
+                "trace_id": trace_id,
+                "hit_count": len(output),
+                "rule_ids": [item["rule_id"] for item in output[:5]],
+                "latency_ms": round((time.perf_counter() - start) * 1000, 2),
+                "status": "success",
+            },
+        )
+        return output
+    except Exception as exc:
+        logger.exception(
+            "rules_search_error",
+            extra={
+                "event": "rules_search_error",
+                "component": "search_rules",
+                "query": query,
+                "trace_id": trace_id,
+                "error": str(exc),
+                "status": "error",
+            },
+        )
+        raise
+    finally:
+        clear_trace_id(token)
