@@ -147,6 +147,15 @@ class TestSearchRulesIntegration:
             f"Se esperaba al menos una regla 5xx, obtenidas: {rule_ids}"
         )
 
+    def test_spanish_turn_structure_query_prioritizes_500_rule(self):
+        """La pregunta en español sobre las fases del turno debe recuperar la regla estructural 500."""
+        from tools.search_rules import search_rules
+        results = search_rules("¿Cuáles son las fases de un turno?", n_results=10)
+        rule_ids = [r["rule_id"] for r in results]
+        assert any(rid.startswith("500") for rid in rule_ids[:5]), (
+            f"Se esperaba una regla 500.x en los primeros resultados, obtenidas: {rule_ids}"
+        )
+
     def test_all_results_have_valid_rule_id_format(self):
         """Todos los rule_id tienen el formato correcto NNN o NNN.N."""
         import re
