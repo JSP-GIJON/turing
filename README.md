@@ -32,6 +32,9 @@ Esto permite distinguir fácilmente si el problema está en:
 - generación de respuesta
 - errores de ejecución
 
+Además, cada evento se persiste en `logs/mtg_helper.jsonl` (un JSON por línea) para poder consultarlo después.
+Puedes cambiar la ruta con la variable de entorno `MTG_JSON_LOG_PATH`.
+
 ### Flujo trazado
 
 El sistema registra eventos clave en estas etapas:

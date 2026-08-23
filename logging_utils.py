@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import uuid
 from contextvars import ContextVar
 from datetime import datetime, timezone
+from pathlib import Path
 
 TRACE_ID: ContextVar[str | None] = ContextVar("mtg_trace_id", default=None)
+DEFAULT_JSON_LOG_PATH = "logs/mtg_helper.jsonl"
 
 
 class JsonFormatter(logging.Formatter):
@@ -54,9 +57,17 @@ def setup_logging(name: str = "mtg_helper", level: int = logging.INFO) -> loggin
     logger.propagate = False
 
     if not logger.handlers:
-        handler = logging.StreamHandler()
-        handler.setFormatter(JsonFormatter())
-        logger.addHandler(handler)
+        formatter = JsonFormatter()
+
+        stream_handler = logging.StreamHandler()
+        stream_handler.setFormatter(formatter)
+        logger.addHandler(stream_handler)
+
+        log_path = Path(os.getenv("MTG_JSON_LOG_PATH", DEFAULT_JSON_LOG_PATH)).expanduser()
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        file_handler = logging.FileHandler(log_path, encoding="utf-8")
+        file_handler.setFormatter(formatter)
+        logger.addHandler(file_handler)
 
     return logger
 
