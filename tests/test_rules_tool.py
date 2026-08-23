@@ -114,6 +114,41 @@ class TestSearchRulesUnit:
         call_kwargs = mock_collection.query.call_args
         assert call_kwargs.kwargs["n_results"] == 3
 
+    def test_emits_candidate_and_selected_chunk_logs(self, mocker):
+        """search_rules registra chunks recuperados por candidato y chunks finales seleccionados."""
+        mock_collection = MagicMock()
+        mock_collection.query.return_value = {
+            "documents": [["702.20b Attacking doesn't cause creatures with vigilance to tap."]],
+            "metadatas": [[{
+                "rule_id": "702.20b",
+                "section": "Additional Rules",
+                "source": "Magic Comprehensive Rules 2026-04-17",
+                "chunk_id": "702.20__99",
+            }]],
+            "distances": [[0.1]],
+        }
+
+        import tools.search_rules as sr
+        mocker.patch.object(sr, "_get_collection", return_value=mock_collection)
+        info_spy = mocker.patch.object(sr.logger, "info")
+
+        sr.search_rules("vigilance", n_results=3)
+
+        events = [call.kwargs["extra"]["event"] for call in info_spy.call_args_list if "extra" in call.kwargs]
+        assert "rules_search_candidate_results" in events
+        assert "rules_search_completed" in events
+
+        completed_payloads = [
+            call.kwargs["extra"]
+            for call in info_spy.call_args_list
+            if call.kwargs.get("extra", {}).get("event") == "rules_search_completed"
+        ]
+        assert completed_payloads
+        selected_chunks = completed_payloads[-1]["selected_chunks"]
+        assert selected_chunks
+        assert selected_chunks[0]["rule_id"] == "702.20b"
+        assert selected_chunks[0]["chunk_id"] == "702.20__99"
+
 
 # ── Integration tests (requieren vector_store/ generado) ──────────────────────
 

@@ -52,3 +52,39 @@ def test_setup_logging_registers_logger_and_writes_json_file(tmp_path, monkeypat
     assert payload["event"] == "test_event"
     assert payload["component"] == "test"
     assert get_trace_id() is None
+
+
+def test_json_formatter_includes_retrieval_trace_fields():
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JsonFormatter())
+
+    logger = logging.getLogger("mtg_helper.tests.retrieval")
+    logger.handlers = []
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    logger.addHandler(handler)
+
+    logger.info(
+        "rules_search_completed",
+        extra={
+            "event": "rules_search_completed",
+            "component": "search_rules",
+            "query": "vigilance",
+            "query_candidate": "vigilance attacking does not cause creature to tap",
+            "candidate_queries": ["vigilance", "vigilance attacking does not cause creature to tap"],
+            "is_turn_query": False,
+            "rule_ids": ["702.20b"],
+            "fallback_rule_ids": [],
+            "retrieved_chunks": [{"chunk_id": "702.20__123", "rule_id": "702.20b", "score": 0.99}],
+            "selected_chunks": [{"chunk_id": "702.20__123", "rule_id": "702.20b", "score": 0.99}],
+            "status": "success",
+        },
+    )
+
+    payload = json.loads(stream.getvalue().strip())
+    assert payload["query_candidate"].startswith("vigilance")
+    assert payload["candidate_queries"][0] == "vigilance"
+    assert payload["is_turn_query"] is False
+    assert payload["retrieved_chunks"][0]["chunk_id"] == "702.20__123"
+    assert payload["selected_chunks"][0]["rule_id"] == "702.20b"

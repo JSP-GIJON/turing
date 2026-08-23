@@ -29,6 +29,14 @@ _client: Optional[chromadb.PersistentClient] = None
 _collection = None
 
 
+def _snippet(text: str, max_len: int = 220) -> str:
+    """Genera un snippet compacto para logging sin inflar el JSON."""
+    normalized = " ".join((text or "").split())
+    if len(normalized) <= max_len:
+        return normalized
+    return normalized[: max_len - 1] + "…"
+
+
 def _is_turn_structure_query(query: str) -> bool:
     """Detecta consultas explícitas sobre estructura de turno/fases."""
     q = (query or "").strip().lower()
@@ -184,6 +192,7 @@ def search_rules(query: str, n_results: int = 5) -> list[dict]:
             if c and not (c in seen_queries or seen_queries.add(c))
         ]
         deduped: dict[str, dict] = {}
+        fallback_rule_ids: list[str] = []
 
         for candidate in candidate_queries:
             results = collection.query(
@@ -191,6 +200,7 @@ def search_rules(query: str, n_results: int = 5) -> list[dict]:
                 n_results=n_results,
                 include=["documents", "metadatas", "distances"],
             )
+            candidate_chunks: list[dict] = []
 
             for doc, meta, dist in zip(
                 results["documents"][0],
@@ -206,14 +216,42 @@ def search_rules(query: str, n_results: int = 5) -> list[dict]:
                     "text": doc,
                     "score": score,
                     "source": meta["source"],
+                    "chunk_id": meta.get("chunk_id", "unknown"),
                 }
                 current = deduped.get(rule_id)
                 if current is None or score > current["score"]:
                     deduped[rule_id] = entry
 
+                candidate_chunks.append(
+                    {
+                        "chunk_id": meta.get("chunk_id", "unknown"),
+                        "rule_id": rule_id,
+                        "section": meta["section"],
+                        "score": score,
+                        "source": meta["source"],
+                        "snippet": _snippet(doc),
+                    }
+                )
+
+            logger.info(
+                "rules_search_candidate_results",
+                extra={
+                    "event": "rules_search_candidate_results",
+                    "component": "search_rules",
+                    "query": query,
+                    "query_candidate": candidate,
+                    "trace_id": trace_id,
+                    "retrieved_chunks": candidate_chunks,
+                    "hit_count": len(candidate_chunks),
+                    "status": "success",
+                },
+            )
+
         if is_turn_query:
             for rule_id, fallback_entry in _turn_structure_fallback().items():
-                deduped.setdefault(rule_id, fallback_entry)
+                if rule_id not in deduped:
+                    deduped[rule_id] = fallback_entry
+                    fallback_rule_ids.append(rule_id)
 
         if is_turn_query:
             output = sorted(
@@ -226,15 +264,32 @@ def search_rules(query: str, n_results: int = 5) -> list[dict]:
             )[:n_results]
         else:
             output = sorted(deduped.values(), key=lambda x: x["score"], reverse=True)[:n_results]
+
+        selected_chunks = [
+            {
+                "chunk_id": item.get("chunk_id", "fallback"),
+                "rule_id": item["rule_id"],
+                "section": item["section"],
+                "score": item["score"],
+                "source": item["source"],
+                "snippet": _snippet(item["text"]),
+            }
+            for item in output[:5]
+        ]
+
         logger.info(
             "rules_search_completed",
             extra={
                 "event": "rules_search_completed",
                 "component": "search_rules",
                 "query": query,
+                "candidate_queries": candidate_queries,
+                "is_turn_query": is_turn_query,
                 "trace_id": trace_id,
                 "hit_count": len(output),
                 "rule_ids": [item["rule_id"] for item in output[:5]],
+                "fallback_rule_ids": fallback_rule_ids,
+                "selected_chunks": selected_chunks,
                 "latency_ms": round((time.perf_counter() - start) * 1000, 2),
                 "status": "success",
             },
