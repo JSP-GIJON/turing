@@ -96,6 +96,11 @@ def cards_search(
     legality: str | None = None,
     cmc: int | None = None,
     cmc_lt: int | None = None,
+    cmc_lte: int | None = None,
+    cmc_gt: int | None = None,
+    cmc_gte: int | None = None,
+    text: str | None = None,
+    keywords: str | None = None,
     page: int | None = None,
     page_size: int = 50,
 ) -> dict:
@@ -113,7 +118,7 @@ def cards_search(
         },
     )
     try:
-        cards = search_cards(
+        search_payload = search_cards(
             name=name,
             colors=colors,
             supertypes=supertypes,
@@ -125,9 +130,16 @@ def cards_search(
             legality=legality,
             cmc=cmc,
             cmc_lt=cmc_lt,
+            cmc_lte=cmc_lte,
+            cmc_gt=cmc_gt,
+            cmc_gte=cmc_gte,
+            text=text,
+            keywords=keywords,
             page=page,
             page_size=page_size,
+            include_metadata=True,
         )
+        cards = search_payload["results"]
         logger.info(
             "cards_search_finished",
             extra={
@@ -135,10 +147,19 @@ def cards_search(
                 "component": "api",
                 "trace_id": trace_id,
                 "hit_count": len(cards),
+                "backend_filters": search_payload.get("applied_filters", {}).get("backend"),
+                "local_filters": search_payload.get("applied_filters", {}).get("local_verification"),
+                "unsupported_filters": search_payload.get("unsupported_filters"),
                 "status": "success",
             },
         )
-        return {"count": len(cards), "results": cards}
+        return {
+            "count": len(cards),
+            "results": cards,
+            "applied_filters": search_payload.get("applied_filters", {}),
+            "normalized_filters": search_payload.get("normalized_filters", {}),
+            "unsupported_filters": search_payload.get("unsupported_filters", []),
+        }
     except ValueError as exc:
         logger.warning(
             "cards_search_validation_error",
@@ -231,7 +252,30 @@ def route_query(payload: RouteRequest) -> dict:
     """
     trace_id, token = bind_trace_id()
     q = payload.query.lower()
-    search_signals = ["busco", "buscar", "carta", "coste", "cmc", "color", "warrior", "guerrero"]
+    search_signals = [
+        "busco",
+        "buscar",
+        "quiero",
+        "carta",
+        "carta blanca",
+        "cartas",
+        "coste",
+        "cmc",
+        "color",
+        "criatura",
+        "criaturas",
+        "warrior",
+        "guerrero",
+        "flying",
+        "vuela",
+        "vuelen",
+        "lifelink",
+        "deathtouch",
+        "vigilance",
+        "vigilancia",
+        "trample",
+        "arrolla",
+    ]
     interaction_signals = ["si", "entonces", "interaccion", "ninjutsu", "first strike", "dañar primero"]
 
     if any(s in q for s in search_signals):

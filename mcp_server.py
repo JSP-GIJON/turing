@@ -38,13 +38,18 @@ def mtg_search_cards(
     legality: str | None = None,
     cmc: int | None = None,
     cmc_lt: int | None = None,
+    cmc_lte: int | None = None,
+    cmc_gt: int | None = None,
+    cmc_gte: int | None = None,
+    text: str | None = None,
+    keywords: str | list[str] | None = None,
     page: int | None = None,
     page_size: int = 50,
-) -> list[dict]:
+) -> dict[str, object]:
     """Search MTG cards by structured filters.
 
-    Supports name, colors, supertypes, types/subtypes, set, rarity, format, legality,
-    and mana value filters.
+    Supports structured card discovery filters and reports which filters were applied
+    by the backend versus verified locally.
     """
     return search_cards(
         name=name,
@@ -58,8 +63,14 @@ def mtg_search_cards(
         legality=legality,
         cmc=cmc,
         cmc_lt=cmc_lt,
+        cmc_lte=cmc_lte,
+        cmc_gt=cmc_gt,
+        cmc_gte=cmc_gte,
+        text=text,
+        keywords=keywords,
         page=page,
         page_size=page_size,
+        include_metadata=True,
     )
 
 
