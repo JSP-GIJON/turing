@@ -29,23 +29,36 @@ def mtg_search_rules(query: str, n_results: int = 5) -> list[dict]:
 def mtg_search_cards(
     name: str | None = None,
     colors: str | list[str] | None = None,
+    supertypes: str | list[str] | None = None,
     types: str | list[str] | None = None,
     subtypes: str | list[str] | None = None,
+    set_code: str | None = None,
+    rarity: str | None = None,
+    game_format: str | None = None,
+    legality: str | None = None,
     cmc: int | None = None,
     cmc_lt: int | None = None,
+    page: int | None = None,
     page_size: int = 50,
 ) -> list[dict]:
     """Search MTG cards by structured filters.
 
-    Supports name, color identity (W/U/B/R/G), type/subtype and mana value filters.
+    Supports name, colors, supertypes, types/subtypes, set, rarity, format, legality,
+    and mana value filters.
     """
     return search_cards(
         name=name,
         colors=colors,
+        supertypes=supertypes,
         types=types,
         subtypes=subtypes,
+        set_code=set_code,
+        rarity=rarity,
+        game_format=game_format,
+        legality=legality,
         cmc=cmc,
         cmc_lt=cmc_lt,
+        page=page,
         page_size=page_size,
     )
 

@@ -115,3 +115,11 @@ Si falta alguno de esos pasos, es un indicador muy claro de dónde está el fall
 ```
 
 Esto permite comprobar que la trazabilidad y la búsqueda de reglas siguen funcionando correctamente.
+
+## Referencia de API de cartas
+
+La guía compacta para uso del agente sobre la MTG API está en:
+
+- [docs/api/mtg_api_agent_reference.md](docs/api/mtg_api_agent_reference.md)
+
+Incluye endpoints, filtros, paginación, límites, manejo de errores y recomendaciones de implementación para tools.

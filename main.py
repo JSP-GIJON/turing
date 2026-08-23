@@ -87,10 +87,16 @@ def rules_search(q: str = Query(..., min_length=2), n_results: int = 5) -> dict:
 def cards_search(
     name: str | None = None,
     colors: str | None = None,
+    supertypes: str | None = None,
     types: str | None = None,
     subtypes: str | None = None,
+    set_code: str | None = None,
+    rarity: str | None = None,
+    game_format: str | None = None,
+    legality: str | None = None,
     cmc: int | None = None,
     cmc_lt: int | None = None,
+    page: int | None = None,
     page_size: int = 50,
 ) -> dict:
     trace_id, token = bind_trace_id()
@@ -110,10 +116,16 @@ def cards_search(
         cards = search_cards(
             name=name,
             colors=colors,
+            supertypes=supertypes,
             types=types,
             subtypes=subtypes,
+            set_code=set_code,
+            rarity=rarity,
+            game_format=game_format,
+            legality=legality,
             cmc=cmc,
             cmc_lt=cmc_lt,
+            page=page,
             page_size=page_size,
         )
         logger.info(
