@@ -29,23 +29,37 @@ _client: Optional[chromadb.PersistentClient] = None
 _collection = None
 
 
-def _expand_turn_structure_query(query: str) -> list[str]:
-    """Añade sinónimos y términos de la estructura del turno para consultas sobre fases."""
+def _is_turn_structure_query(query: str) -> bool:
+    """Detecta consultas explícitas sobre estructura de turno/fases."""
     q = (query or "").strip().lower()
     if not q:
+        return False
+
+    # Señales específicas de estructura del turno. Evitamos usar "combat" solo,
+    # porque contamina consultas de combate que no tratan de fases.
+    hints = [
+        "turn",
+        "turno",
+        "phase",
+        "phases",
+        "fase",
+        "fases",
+        "turn structure",
+        "estructura del turno",
+        "upkeep",
+        "draw step",
+        "main phase",
+        "untap",
+        "cleanup step",
+        "end step",
+    ]
+    return any(hint in q for hint in hints)
+
+
+def _expand_turn_structure_query(query: str) -> list[str]:
+    """Añade sinónimos y términos de la estructura del turno para consultas sobre fases."""
+    if not _is_turn_structure_query(query):
         return []
-
-    english = {
-        "turn", "phase", "phases", "beginning", "upkeep", "draw", "main", "combat", "ending",
-        "precombat", "postcombat", "untap", "declare attackers", "declare blockers",
-        "combat damage", "turn structure"
-    }
-    spanish = {"turno", "fase", "fases", "inicio", "mantenimiento", "robar", "principal", "combate", "final", "untap", "declarar atacantes", "declarar bloqueadores", "daño de combate"}
-    query_tokens = set(q.replace("?", " ").replace("¿", " ").replace("¡", " ").split())
-
-    is_turn_query = bool(query_tokens & english or query_tokens & spanish)
-    if not is_turn_query:
-        return [query]
 
     expanded = (
         "A turn consists of five phases in this order: beginning, precombat main, "
@@ -54,6 +68,37 @@ def _expand_turn_structure_query(query: str) -> list[str]:
         "declare blockers, combat damage, and end of combat."
     )
     return [query, expanded]
+
+
+def _expand_canonical_rules_query(query: str) -> list[str]:
+    """Expande consultas frecuentes para mejorar precisión de retrieval sin depender del LLM."""
+    q = (query or "").strip().lower()
+    if not q:
+        return []
+
+    expansions: list[str] = []
+
+    if "vigilance" in q or "vigilancia" in q:
+        expansions.append(
+            "vigilance attacking does not cause creature to tap"
+        )
+
+    if "mana" in q and any(token in q for token in ["empt", "empty", "disappear", "desaparece", "vac"]):
+        expansions.append(
+            "mana pools empty at the end of each step and phase"
+        )
+
+    if "toughness" in q and "0" in q:
+        expansions.append(
+            "state-based actions creature with toughness 0 or less is put into graveyard"
+        )
+
+    if "sorcery" in q and any(token in q for token in ["cast", "timing", "when", "speed", "cuand", "lanzar"]):
+        expansions.append(
+            "a player may cast a sorcery only during a main phase of their turn when the stack is empty"
+        )
+
+    return expansions
 
 
 def _turn_structure_fallback() -> dict[str, dict]:
@@ -127,7 +172,17 @@ def search_rules(query: str, n_results: int = 5) -> list[dict]:
     )
     try:
         collection = _get_collection()
-        candidate_queries = _expand_turn_structure_query(query)
+        is_turn_query = _is_turn_structure_query(query)
+        turn_expansions = _expand_turn_structure_query(query)
+        canonical_expansions = _expand_canonical_rules_query(query)
+        candidate_queries = [query, *turn_expansions, *canonical_expansions]
+
+        # Deduplicado conservando orden
+        seen_queries = set()
+        candidate_queries = [
+            c for c in candidate_queries
+            if c and not (c in seen_queries or seen_queries.add(c))
+        ]
         deduped: dict[str, dict] = {}
 
         for candidate in candidate_queries:
@@ -156,18 +211,21 @@ def search_rules(query: str, n_results: int = 5) -> list[dict]:
                 if current is None or score > current["score"]:
                     deduped[rule_id] = entry
 
-        if any(token in (query or "").lower() for token in ["turn", "turno", "phase", "fase", "phases", "fases"]):
+        if is_turn_query:
             for rule_id, fallback_entry in _turn_structure_fallback().items():
                 deduped.setdefault(rule_id, fallback_entry)
 
-        output = sorted(
-            deduped.values(),
-            key=lambda x: (
-                0 if x["rule_id"].startswith(("500", "502", "503", "504", "505", "506")) else 1,
-                -x["score"],
-            ),
-            reverse=False,
-        )[:n_results]
+        if is_turn_query:
+            output = sorted(
+                deduped.values(),
+                key=lambda x: (
+                    0 if x["rule_id"].startswith(("500", "502", "503", "504", "505", "506")) else 1,
+                    -x["score"],
+                ),
+                reverse=False,
+            )[:n_results]
+        else:
+            output = sorted(deduped.values(), key=lambda x: x["score"], reverse=True)[:n_results]
         logger.info(
             "rules_search_completed",
             extra={

@@ -130,12 +130,12 @@ class TestSearchRulesIntegration:
         assert len(results) > 0
 
     def test_query_first_strike_returns_rule_702(self):
-        """La búsqueda de first strike debe recuperar reglas de la sección 700."""
+        """La búsqueda de first strike debe priorizar reglas 7xx en top resultados."""
         from tools.search_rules import search_rules
         results = search_rules("first strike combat damage", n_results=5)
         rule_ids = [r["rule_id"] for r in results]
-        assert any(rid.startswith("7") for rid in rule_ids), (
-            f"Se esperaba al menos una regla 7xx, obtenidas: {rule_ids}"
+        assert any(rid.startswith("7") for rid in rule_ids[:3]), (
+            f"Se esperaba al menos una regla 7xx en top-3, obtenidas: {rule_ids}"
         )
 
     def test_query_turn_structure_returns_rule_500(self):
@@ -146,6 +146,26 @@ class TestSearchRulesIntegration:
         assert any(rid.startswith("5") for rid in rule_ids), (
             f"Se esperaba al menos una regla 5xx, obtenidas: {rule_ids}"
         )
+
+    @pytest.mark.parametrize(
+        "query,expected_prefixes",
+        [
+            ("vigilance", ("702.20", "702")),
+            ("mana pool empties", ("106.4", "106")),
+            ("creature toughness 0", ("704.5", "704")),
+            ("cast sorcery timing", ("307", "117")),
+        ],
+    )
+    def test_regression_rules_queries_top3(self, query, expected_prefixes):
+        """Consultas canónicas deben recuperar reglas esperadas entre los primeros resultados."""
+        from tools.search_rules import search_rules
+
+        results = search_rules(query, n_results=5)
+        top_rule_ids = [r["rule_id"] for r in results[:3]]
+        assert any(
+            any(rule_id.startswith(prefix) for prefix in expected_prefixes)
+            for rule_id in top_rule_ids
+        ), f"Query '{query}' no recuperó reglas esperadas en top-3. Top: {top_rule_ids}"
 
     def test_spanish_turn_structure_query_prioritizes_500_rule(self):
         """La pregunta en español sobre las fases del turno debe recuperar la regla estructural 500."""
