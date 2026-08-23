@@ -1,0 +1,157 @@
+"""
+Tests para tools/search_rules.py
+
+Hay dos niveles de test:
+- Unit (mock): no requieren ChromaDB ni OpenAI API. Siempre ejecutables.
+- Integration: requieren haber ejecutado ingest_rules.py primero.
+  Se saltan automáticamente si vector_store/ no existe.
+"""
+
+import pytest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+
+# ── Helpers ────────────────────────────────────────────────────────────────────
+
+VECTOR_STORE_PATH = Path(__file__).parent.parent / "vector_store"
+
+
+def vector_store_available() -> bool:
+    return VECTOR_STORE_PATH.exists() and any(VECTOR_STORE_PATH.iterdir())
+
+
+# ── Unit tests (siempre ejecutables) ──────────────────────────────────────────
+
+class TestSearchRulesUnit:
+
+    def test_returns_list(self, mocker):
+        """search_rules devuelve una lista."""
+        mock_collection = MagicMock()
+        mock_collection.query.return_value = {
+            "documents": [["702.49a Ninjutsu is an activated ability..."]],
+            "metadatas": [[{"rule_id": "702.49", "section": "Keyword Abilities", "source": "Magic Comprehensive Rules 2026-04-17"}]],
+            "distances": [[0.2]],
+        }
+
+        import tools.search_rules as sr
+        mocker.patch.object(sr, "_get_collection", return_value=mock_collection)
+        # Reset singleton
+        sr._collection = None
+
+        with patch.object(sr, "_get_collection", return_value=mock_collection):
+            results = sr.search_rules("ninjutsu", n_results=1)
+
+        assert isinstance(results, list)
+        assert len(results) == 1
+
+    def test_result_has_required_keys(self, mocker):
+        """Cada resultado tiene las claves que el agente necesita."""
+        mock_collection = MagicMock()
+        mock_collection.query.return_value = {
+            "documents": [["510.4 If at least one attacking..."]],
+            "metadatas": [[{"rule_id": "510.4", "section": "Turn Structure", "source": "Magic Comprehensive Rules 2026-04-17"}]],
+            "distances": [[0.3]],
+        }
+
+        import tools.search_rules as sr
+        with patch.object(sr, "_get_collection", return_value=mock_collection):
+            results = sr.search_rules("first strike combat damage step")
+
+        result = results[0]
+        assert "rule_id" in result
+        assert "section" in result
+        assert "text" in result
+        assert "score" in result
+        assert "source" in result
+
+    def test_score_is_between_0_and_1(self, mocker):
+        """El score de similitud coseno está en [0, 1]."""
+        mock_collection = MagicMock()
+        mock_collection.query.return_value = {
+            "documents": [["some rule text"]],
+            "metadatas": [[{"rule_id": "100.1", "section": "Game Concepts", "source": "Magic Comprehensive Rules 2026-04-17"}]],
+            "distances": [[0.5]],  # distancia coseno 0.5 → score 0.75
+        }
+
+        import tools.search_rules as sr
+        with patch.object(sr, "_get_collection", return_value=mock_collection):
+            results = sr.search_rules("test query")
+
+        assert 0.0 <= results[0]["score"] <= 1.0
+
+    def test_results_sorted_by_score_descending(self, mocker):
+        """Los resultados vienen ordenados de mayor a menor score."""
+        mock_collection = MagicMock()
+        mock_collection.query.return_value = {
+            "documents": [["rule A", "rule B", "rule C"]],
+            "metadatas": [[
+                {"rule_id": "100.1", "section": "Game Concepts", "source": "src"},
+                {"rule_id": "200.1", "section": "Parts of a Card", "source": "src"},
+                {"rule_id": "300.1", "section": "Card Types", "source": "src"},
+            ]],
+            "distances": [[0.8, 0.2, 0.5]],  # scores: 0.6, 0.9, 0.75
+        }
+
+        import tools.search_rules as sr
+        with patch.object(sr, "_get_collection", return_value=mock_collection):
+            results = sr.search_rules("test")
+
+        scores = [r["score"] for r in results]
+        assert scores == sorted(scores, reverse=True)
+
+    def test_n_results_passed_to_collection(self, mocker):
+        """n_results se pasa correctamente a ChromaDB."""
+        mock_collection = MagicMock()
+        mock_collection.query.return_value = {
+            "documents": [[]], "metadatas": [[]], "distances": [[]]
+        }
+
+        import tools.search_rules as sr
+        with patch.object(sr, "_get_collection", return_value=mock_collection):
+            sr.search_rules("mana", n_results=3)
+
+        call_kwargs = mock_collection.query.call_args
+        assert call_kwargs.kwargs["n_results"] == 3
+
+
+# ── Integration tests (requieren vector_store/ generado) ──────────────────────
+
+@pytest.mark.skipif(
+    not vector_store_available(),
+    reason="vector_store/ no existe. Ejecuta: python ingestion/ingest_rules.py",
+)
+class TestSearchRulesIntegration:
+
+    def test_query_mana_returns_results(self):
+        """Una consulta sobre mana devuelve resultados relevantes."""
+        from tools.search_rules import search_rules
+        results = search_rules("how does mana work", n_results=3)
+        assert len(results) > 0
+
+    def test_query_first_strike_returns_rule_702(self):
+        """La búsqueda de first strike debe recuperar reglas de la sección 700."""
+        from tools.search_rules import search_rules
+        results = search_rules("first strike combat damage", n_results=5)
+        rule_ids = [r["rule_id"] for r in results]
+        assert any(rid.startswith("7") for rid in rule_ids), (
+            f"Se esperaba al menos una regla 7xx, obtenidas: {rule_ids}"
+        )
+
+    def test_query_turn_structure_returns_rule_500(self):
+        """La búsqueda de fases del turno debe recuperar reglas 5xx."""
+        from tools.search_rules import search_rules
+        results = search_rules("phases of a turn upkeep draw main combat", n_results=5)
+        rule_ids = [r["rule_id"] for r in results]
+        assert any(rid.startswith("5") for rid in rule_ids), (
+            f"Se esperaba al menos una regla 5xx, obtenidas: {rule_ids}"
+        )
+
+    def test_all_results_have_valid_rule_id_format(self):
+        """Todos los rule_id tienen el formato correcto NNN o NNN.N."""
+        import re
+        from tools.search_rules import search_rules
+        results = search_rules("ninjutsu attacking creature", n_results=5)
+        pattern = re.compile(r"^\d{3,}(\.\d+[a-z]?)?$")
+        for r in results:
+            assert pattern.match(r["rule_id"]), f"rule_id inválido: {r['rule_id']}"

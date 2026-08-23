@@ -1,0 +1,25 @@
+# LLM & Agents
+openai>=1.30.0
+
+# RAG & Vector Store
+chromadb>=0.5.0
+langchain>=0.2.0
+langchain-openai>=0.1.0
+langchain-community>=0.2.0
+
+# PDF parsing
+pypdf>=4.0.0
+
+# MTG SDK
+mtgsdk>=1.3.0
+
+# Local embeddings (no API key needed)
+sentence-transformers>=3.0.0
+
+# Utilities
+python-dotenv>=1.0.0
+pydantic>=2.0.0
+
+# Testing
+pytest>=8.0.0
+pytest-mock>=3.12.0
