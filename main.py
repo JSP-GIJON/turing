@@ -9,7 +9,7 @@ from logging_utils import bind_trace_id, clear_trace_id, setup_logging
 from tools.search_cards import get_card_details, search_cards
 from tools.search_rules import search_rules
 
-logger = setup_logging(name="mtg_helper")
+logger = setup_logging(name="mtg_helper.api", category="api")
 app = FastAPI(title="MTG Helper Demo", version="0.1.0")
 
 

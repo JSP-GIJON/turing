@@ -41,7 +41,7 @@ KEYWORD_TEXT_MAP = {
 	"vigilance": "vigilance",
 }
 
-logger = setup_logging(name="mtg_helper")
+logger = setup_logging(name="mtg_helper.tools.search_cards", category="cards")
 T = TypeVar("T")
 
 

@@ -12,14 +12,50 @@ TRACE_ID: ContextVar[str | None] = ContextVar("mtg_trace_id", default=None)
 DEFAULT_JSON_LOG_PATH = "logs/mtg_helper.jsonl"
 
 
+def infer_log_category(name: str | None = None, component: str | None = None) -> str:
+    """Infer a stable log category from logger name or component."""
+    candidate = (component or name or "").lower()
+    if not candidate:
+        return "general"
+
+    category_map = {
+        "api": ("api", "health"),
+        "rules": ("rules", "rule", "retrieval", "vector", "search_rules"),
+        "cards": ("cards", "card", "search_cards"),
+        "errors": ("error", "exception", "critical"),
+    }
+
+    for category, tokens in category_map.items():
+        if any(token in candidate for token in tokens):
+            return category
+    return "general"
+
+
+def resolve_log_path(name: str | None = None, category: str | None = None, log_path: str | Path | None = None) -> Path:
+    """Resolve the current JSONL destination for a logger."""
+    if log_path is not None:
+        return Path(log_path).expanduser()
+
+    env_path = os.getenv("MTG_JSON_LOG_PATH")
+    if env_path:
+        return Path(env_path).expanduser()
+
+    resolved_category = infer_log_category(name, category)
+    if resolved_category == "general":
+        return Path(DEFAULT_JSON_LOG_PATH).expanduser()
+    return Path("logs") / f"{resolved_category}.jsonl"
+
+
 class JsonFormatter(logging.Formatter):
     """Formatter that emits JSON log lines with a trace_id if available."""
 
     def format(self, record: logging.LogRecord) -> str:
+        category = getattr(record, "category", None) or infer_log_category(record.name, getattr(record, "component", None))
         payload: dict[str, object] = {
             "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
             "level": record.levelname,
             "logger": record.name,
+            "category": category,
             "message": record.getMessage(),
         }
 
@@ -62,10 +98,13 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False, default=str)
 
 
-def setup_logging(name: str = "mtg_helper", level: int = logging.INFO) -> logging.Logger:
+def setup_logging(name: str = "mtg_helper", level: int = logging.INFO, category: str | None = None, log_path: str | Path | None = None) -> logging.Logger:
     logger = logging.getLogger(name)
     logger.setLevel(level)
     logger.propagate = False
+
+    resolved_category = category or infer_log_category(name)
+    logger._mtg_log_category = resolved_category
 
     if not logger.handlers:
         formatter = JsonFormatter()
@@ -74,9 +113,9 @@ def setup_logging(name: str = "mtg_helper", level: int = logging.INFO) -> loggin
         stream_handler.setFormatter(formatter)
         logger.addHandler(stream_handler)
 
-        log_path = Path(os.getenv("MTG_JSON_LOG_PATH", DEFAULT_JSON_LOG_PATH)).expanduser()
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        file_handler = logging.FileHandler(log_path, encoding="utf-8")
+        file_path = resolve_log_path(name=name, category=resolved_category, log_path=log_path)
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        file_handler = logging.FileHandler(file_path, encoding="utf-8")
         file_handler.setFormatter(formatter)
         logger.addHandler(file_handler)
 

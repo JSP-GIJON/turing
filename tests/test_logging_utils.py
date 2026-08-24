@@ -88,3 +88,17 @@ def test_json_formatter_includes_retrieval_trace_fields():
     assert payload["is_turn_query"] is False
     assert payload["retrieved_chunks"][0]["chunk_id"] == "702.20__123"
     assert payload["selected_chunks"][0]["rule_id"] == "702.20b"
+
+
+def test_setup_logging_classifies_logs_by_category(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    logger_name = "mtg_helper.tools.search_rules"
+    logger = setup_logging(name=logger_name)
+    logger.info("rules_event", extra={"event": "rules_search_started", "component": "search_rules"})
+
+    rules_file = tmp_path / "logs" / "rules.jsonl"
+    assert rules_file.exists()
+
+    payload = json.loads(rules_file.read_text(encoding="utf-8").strip().splitlines()[-1])
+    assert payload["category"] == "rules"
+    assert payload["event"] == "rules_search_started"

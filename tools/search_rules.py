@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 
 from logging_utils import bind_trace_id, clear_trace_id, setup_logging
 
-logger = setup_logging(name="mtg_helper.tools.search_rules")
+logger = setup_logging(name="mtg_helper.tools.search_rules", category="rules")
 load_dotenv()
 
 VECTOR_STORE_PATH = Path(__file__).parent.parent / "vector_store"
