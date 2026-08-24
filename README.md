@@ -123,3 +123,48 @@ La guía compacta para uso del agente sobre la MTG API está en:
 - [docs/api/mtg_api_agent_reference.md](docs/api/mtg_api_agent_reference.md)
 
 Incluye endpoints, filtros, paginación, límites, manejo de errores y recomendaciones de implementación para tools.
+
+## Uso de agentes en Copilot (VS Code)
+
+Este repositorio ya incluye agentes de Copilot en `.github/agents/`:
+
+- `MTG Orchestrator`
+- `Card Search Agent`
+- `rules_interaction_agent`
+
+Al abrir la carpeta en VS Code, Copilot suele detectarlos automáticamente. No hace falta instalarlos uno por uno.
+
+### Lo que sí debes preparar
+
+1. Tener GitHub Copilot activo en VS Code.
+2. Abrir este workspace (no solo archivos sueltos).
+3. Confiar en el workspace si VS Code lo solicita.
+4. Tener el entorno virtual `.venv` creado e instalar dependencias:
+
+```bash
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+### MCP server (tools del agente)
+
+La conexión de tools está definida en `.vscode/mcp.json` y usa:
+
+- Python: `${workspaceFolder}\\.venv\\Scripts\\python.exe`
+- Servidor: `${workspaceFolder}\\mcp_server.py`
+
+Esto significa que los agentes podrán usar tools (`mtg_search_cards`, `mtg_search_rules`, `mtg_get_card_details`) cuando el MCP server esté permitido/iniciado por Copilot en VS Code.
+
+Si Copilot pide confirmación para habilitar tools o arrancar el servidor MCP, acepta el prompt.
+
+### Verificación rápida
+
+1. Abre Copilot Chat en este workspace.
+2. Invoca un agente (por ejemplo, `MTG Orchestrator`) o haz una consulta de reglas/cartas.
+3. Comprueba que responde usando búsqueda de reglas/cartas (no solo texto genérico).
+4. Si falla, revisa que existe `.venv` y que `requirements.txt` está instalado.
+
+### Diagnóstico rápido si no aparecen agentes
+
+- Verifica que existen los archivos en `.github/agents/*.agent.md`.
+- Recarga la ventana de VS Code (`Developer: Reload Window`).
+- Asegúrate de estar en la carpeta raíz del proyecto `turing`.
