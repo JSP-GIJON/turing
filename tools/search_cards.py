@@ -10,21 +10,22 @@ Objetivos:
 
 from __future__ import annotations
 
-import json
 import os
 import socket
-from typing import Iterable
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+import time
+from contextlib import contextmanager
+from typing import Callable, Iterable, TypeVar
+from urllib.error import URLError
 
 from mtgsdk import Card
-from mtgsdk.config import __endpoint__
+from mtgsdk.restclient import MtgException
+import mtgsdk.restclient as mtg_restclient
 
 from logging_utils import setup_logging
 
 VALID_COLORS = {"W", "U", "B", "R", "G"}
-DEFAULT_HTTP_TIMEOUT_SECONDS = 10.0
+DEFAULT_HTTP_TIMEOUT_SECONDS = 100.0
+DEFAULT_MAX_AUTO_PAGES = 3
 KEYWORD_TEXT_MAP = {
 	"deathtouch": "deathtouch",
 	"double strike": "double strike",
@@ -41,6 +42,7 @@ KEYWORD_TEXT_MAP = {
 }
 
 logger = setup_logging(name="mtg_helper")
+T = TypeVar("T")
 
 
 def _get_http_timeout_seconds() -> float:
@@ -52,6 +54,17 @@ def _get_http_timeout_seconds() -> float:
 	except ValueError:
 		return DEFAULT_HTTP_TIMEOUT_SECONDS
 	return timeout if timeout > 0 else DEFAULT_HTTP_TIMEOUT_SECONDS
+
+
+def _get_max_auto_pages() -> int:
+	configured = os.getenv("MTG_CARD_API_MAX_AUTO_PAGES")
+	if configured is None:
+		return DEFAULT_MAX_AUTO_PAGES
+	try:
+		value = int(configured)
+	except ValueError:
+		return DEFAULT_MAX_AUTO_PAGES
+	return value if value > 0 else DEFAULT_MAX_AUTO_PAGES
 
 
 def _normalize_csv(value: str | list[str] | None) -> str | None:
@@ -87,43 +100,77 @@ def _normalize_keywords(value: str | list[str] | None) -> list[str]:
 	return keywords
 
 
-def _request_json(url: str, params: dict | None = None) -> dict:
-	request_url = url
-	if params:
-		request_url = f"{url}?{urlencode(params)}"
+@contextmanager
+def _restclient_timeout(timeout_seconds: float):
+	"""Temporarily enforce a timeout for mtgsdk RestClient urlopen calls."""
+	original_urlopen = mtg_restclient.urlopen
 
-	timeout_seconds = _get_http_timeout_seconds()
-	request = Request(request_url, headers={"User-Agent": "Mozilla/5.0"})
+	def _urlopen_with_timeout(*args, **kwargs):
+		kwargs.setdefault("timeout", timeout_seconds)
+		return original_urlopen(*args, **kwargs)
+
+	mtg_restclient.urlopen = _urlopen_with_timeout
 	try:
-		with urlopen(request, timeout=timeout_seconds) as response:
-			return json.loads(response.read().decode("utf-8"))
-	except HTTPError as exc:
-		body = exc.read().decode("utf-8", errors="replace")
-		raise RuntimeError(f"MTG card API HTTP {exc.code}: {body}") from exc
-	except (URLError, socket.timeout, TimeoutError) as exc:
-		raise TimeoutError(
-			f"MTG card API did not respond within {timeout_seconds:g}s"
-		) from exc
+		yield
+	finally:
+		mtg_restclient.urlopen = original_urlopen
+
+
+def _format_mtg_exception_message(exc: MtgException) -> str:
+	description = exc.description
+	if isinstance(description, bytes):
+		return description.decode("utf-8", errors="replace")
+	return str(description)
+
+
+def _execute_sdk_call(operation: Callable[[], T]) -> T:
+	timeout_seconds = _get_http_timeout_seconds()
+	with _restclient_timeout(timeout_seconds):
+		try:
+			return operation()
+		except MtgException as exc:
+			raise RuntimeError(f"MTG card API error: {_format_mtg_exception_message(exc)}") from exc
+		except (URLError, socket.timeout, TimeoutError) as exc:
+			raise TimeoutError(
+				f"MTG card API did not respond within {timeout_seconds:g}s"
+			) from exc
 
 
 def _build_params(**kwargs) -> dict:
 	return {key: value for key, value in kwargs.items() if value is not None}
 
 
+def _query_cards_page(**kwargs) -> list[Card]:
+	return _execute_sdk_call(lambda: Card.where(**kwargs).all())
+
+
 def _query_cards(**kwargs):
 	params = _build_params(**kwargs)
-	url = f"{__endpoint__}/{Card.RESOURCE}"
 	page = int(params.get("page", 1))
 	fetch_all = "page" not in params
+	max_auto_pages = _get_max_auto_pages() if fetch_all else 1
 	results = []
+	pages_fetched = 0
 
 	while True:
 		params["page"] = page
-		response = _request_json(url, params).get(Card.RESOURCE, [])
-		if not response:
+		page_results = _query_cards_page(**params)
+		if not page_results:
 			break
-		results.extend(Card(item) for item in response)
+		results.extend(page_results)
+		pages_fetched += 1
 		if not fetch_all:
+			break
+		if pages_fetched >= max_auto_pages:
+			logger.info(
+				"cards_search_auto_pagination_capped",
+				extra={
+					"event": "cards_search_auto_pagination_capped",
+					"component": "cards_search_tool",
+					"max_auto_pages": max_auto_pages,
+					"last_page": page,
+				},
+			)
 			break
 		page += 1
 
@@ -376,6 +423,17 @@ def search_cards(
 		"pageSize": page_size,
 	}
 	backend_filters = {key: value for key, value in common.items() if value is not None}
+	start_time = time.monotonic()
+	logger.info(
+		"cards_search_tool_started",
+		extra={
+			"event": "cards_search_tool_started",
+			"component": "cards_search_tool",
+			"query": name,
+			"requested_filters": requested_filters,
+			"backend_filters": backend_filters,
+		},
+	)
 
 	results: list[dict] = []
 	range_values, range_metadata = _range_from_filters(
@@ -425,6 +483,7 @@ def search_cards(
 		normalized_filters=normalized_filters,
 		page=page,
 	)
+	duration_ms = round((time.monotonic() - start_time) * 1000, 2)
 	logger.info(
 		"cards_search_tool_completed",
 		extra={
@@ -432,6 +491,7 @@ def search_cards(
 			"component": "cards_search_tool",
 			"query": name,
 			"hit_count": len(sorted_results),
+			"duration_ms": duration_ms,
 			"status": "success",
 			"requested_filters": metadata["requested_filters"],
 			"backend_filters": metadata["backend_filters"],
@@ -458,13 +518,10 @@ def get_card_details(*, name: str | None = None, multiverse_id: int | None = Non
 		raise ValueError("Debes indicar name o multiverse_id")
 
 	if multiverse_id is not None:
-		url = f"{__endpoint__}/{Card.RESOURCE}/{multiverse_id}"
-		response = _request_json(url)
-		card_data = response.get(Card.RESOURCE[:-1])
-		card = Card(card_data) if card_data else None
+		card = _execute_sdk_call(lambda: Card.find(multiverse_id))
 		return _card_to_dict(card) if card else None
 
-	cards = _query_cards(name=name, pageSize=1)
+	cards = _query_cards_page(name=name, pageSize=1)
 	if not cards:
 		return None
 	return _card_to_dict(cards[0])

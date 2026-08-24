@@ -22,6 +22,34 @@ The tool returns:
 - normalized_filters
 - unsupported_filters
 
+## Parameter Semantics
+- colors: use MTG color codes W/U/B/R/G. Accepts CSV string or list.
+- supertypes/types/subtypes: accept CSV string or list.
+- set_code: set code (for example KTK, MH2, ONE).
+- game_format + legality: when both are present, legality is interpreted inside that format.
+- cmc: exact numeric CMC.
+- cmc_lt/cmc_lte/cmc_gt/cmc_gte: numeric range comparators.
+- text: backend Oracle text filter.
+- keywords: local-only keyword verification over returned Oracle text.
+- page/page_size: pagination controls. Use page only for exact backend-searchable queries.
+
+## Valid And Invalid Combinations
+- Valid: cmc=3
+- Valid: cmc_lte=2
+- Valid: cmc_gt=4 with colors/types constraints
+- Invalid: cmc with any cmc_* comparator together
+- Invalid: cmc_lt with cmc_lte together
+- Invalid: cmc_gt with cmc_gte together
+- Invalid: page combined with keywords or synthetic CMC range verification
+
+## API Semantics Reminder
+- For multi-value MTG API fields:
+- "|" means OR
+- "," means AND
+- Example OR: colors="W|U"
+- Example AND: colors="W,U"
+- If user intent is OR/AND-specific, preserve it literally in the filter string.
+
 ## Mapping Rules
 1. Color mapping: white=W, blue=U, black=B, red=R, green=G.
 2. "Coste inferior a N" -> cmc_lt=N.
@@ -47,6 +75,13 @@ The tool returns:
 	- no matching cards,
 	- a backend limitation,
 	- or a locally verified keyword/text constraint.
+
+## Execution Playbook
+1. Parse intent into explicit constraints.
+2. Build a single strict tool call preserving user constraints.
+3. Inspect applied_filters.backend versus applied_filters.local_verification.
+4. Report unsupported_filters when non-empty.
+5. If zero results, suggest relaxing exactly one constraint.
 
 ## Required Response Format
 Resumen:

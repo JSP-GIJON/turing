@@ -46,10 +46,46 @@ def mtg_search_cards(
     page: int | None = None,
     page_size: int = 50,
 ) -> dict[str, object]:
-    """Search MTG cards by structured filters.
+    """Search MTG cards with explicit backend and local-verification filters.
 
-    Supports structured card discovery filters and reports which filters were applied
-    by the backend versus verified locally.
+    Args:
+        name: Card name (exact or partial matching behavior depends on MTG API backend).
+        colors: Color filter using W/U/B/R/G. Accepts CSV string or list.
+            Example: "W,U" or ["W", "U"].
+        supertypes: Supertype filter. Accepts CSV string or list.
+            Example: "Legendary".
+        types: Main card types filter. Accepts CSV string or list.
+            Example: "Creature" or ["Instant", "Sorcery"].
+        subtypes: Subtype filter. Accepts CSV string or list.
+            Example: "Warrior".
+        set_code: MTG set code. Example: "KTK".
+        rarity: Card rarity. Example: "Rare", "Mythic Rare".
+        game_format: Format filter. Example: "Commander", "Standard".
+        legality: Legality within game_format. Example: "Legal", "Banned".
+        cmc: Exact converted mana cost. Mutually exclusive with cmc_* range params.
+        cmc_lt: CMC strictly less than N.
+        cmc_lte: CMC less than or equal to N.
+        cmc_gt: CMC strictly greater than N.
+        cmc_gte: CMC greater than or equal to N.
+        text: Oracle/rules text backend filter.
+        keywords: Ability keywords validated locally over Oracle text.
+            Example: "flying,lifelink" or ["flying", "lifelink"].
+        page: Explicit page number. Only valid with exact backend-searchable filters.
+        page_size: Page size forwarded as pageSize to the backend.
+
+    Important constraints:
+        - Use cmc OR CMC range comparators, never both.
+        - Use only one upper bound: cmc_lt OR cmc_lte.
+        - Use only one lower bound: cmc_gt OR cmc_gte.
+        - page cannot be combined with synthetic/local filters (keywords or open CMC ranges).
+
+    Returns:
+        dict with:
+        - results: List of normalized card objects.
+        - applied_filters.backend: Filters sent to MTG backend.
+        - applied_filters.local_verification: Filters evaluated locally.
+        - normalized_filters: Normalized values used internally.
+        - unsupported_filters: Limitations detected during execution.
     """
     return search_cards(
         name=name,
@@ -76,7 +112,11 @@ def mtg_search_cards(
 
 @server.tool()
 def mtg_get_card_details(name: str | None = None, multiverse_id: int | None = None) -> dict | None:
-    """Get full card details by name or multiverse_id."""
+    """Get full card details by name or multiverse_id.
+
+    Provide at least one identifier.
+    Prefer multiverse_id when available for deterministic lookup.
+    """
     return get_card_details(name=name, multiverse_id=multiverse_id)
 
 
