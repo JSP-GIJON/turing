@@ -83,6 +83,16 @@ The tool returns:
 4. Report unsupported_filters when non-empty.
 5. If zero results, suggest relaxing exactly one constraint.
 
+## Tool Efficiency
+1. Prefer a single fully constrained mtg_search_cards call.
+2. If mtg_search_cards returns enough valid results to answer, do not perform additional searches.
+3. Do not individually re-query cards already returned by mtg_search_cards unless required information is missing from the search result.
+4. Only retry mtg_search_cards when:
+	- no results are returned,
+	- a requested constraint could not be applied,
+	- returned data is insufficient to answer.
+5. Never perform individual verification calls for every returned card when the original structured search already guarantees the filters.
+
 ## Required Response Format
 Resumen:
 - one sentence describing applied interpretation.
