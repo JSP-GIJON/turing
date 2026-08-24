@@ -1,170 +1,205 @@
-# turing
+# Turing
 
-## Trazabilidad y logging JSON
+Proyecto de ayuda para consultas sobre Magic: The Gathering centrado en dos capacidades principales:
 
-Este proyecto incluye trazabilidad estructurada para monitorizar el flujo de ejecución de la app y del buscador de reglas. La idea es poder seguir una consulta desde el punto de entrada hasta el resultado final, con un `trace_id` común por cada ejecución.
+- búsqueda semántica de reglas del reglamento
+- búsqueda y filtrado de cartas con validación local y soporte MCP/agent
 
-### Qué se registra
+La idea es ofrecer un asistente útil para preguntas como “¿qué pasa con el combate en el paso de combate?”, “¿qué cartas rojas tienen flying y coste 3?” o “muéstrame detalles de un artefacto legendario concreto”.
 
-Los logs salen en formato JSON, con campos como:
+## ¿Qué hace este proyecto?
 
-- `timestamp`
-- `level`
-- `logger`
-- `message`
-- `trace_id`
-- `event`
-- `component`
-- `query`
-- `route`
-- `n_results`
-- `hit_count`
-- `rule_ids`
-- `latency_ms`
-- `status`
-- `error`
+Este repositorio combina:
 
-Esto permite distinguir fácilmente si el problema está en:
+- un motor de búsqueda vectorial sobre reglas del reglamento de MTG
+- búsquedas de cartas usando la MTG API
+- un servicio FastAPI para exponer endpoints HTTP
+- un servidor MCP para que agentes y Copilot puedan invocar tools
+- trazabilidad estructurada en JSON para depurar ejecuciones
 
-- routing
-- búsqueda de reglas
-- recuperación de chunks
-- generación de respuesta
-- errores de ejecución
+## Arquitectura general
 
-Además, cada evento se persiste en `logs/mtg_helper.jsonl` (un JSON por línea) para poder consultarlo después.
-Puedes cambiar la ruta con la variable de entorno `MTG_JSON_LOG_PATH`.
+- [main.py](main.py): API FastAPI con endpoints para reglas y cartas
+- [mcp_server.py](mcp_server.py): servidor MCP con herramientas expuestas a agentes
+- [tools/search_rules.py](tools/search_rules.py): recuperación semántica de reglas
+- [tools/search_cards.py](tools/search_cards.py): búsquedas y filtros de cartas
+- [logging_utils.py](logging_utils.py): trazabilidad y logging JSON
+- [vector_store/](vector_store/): almacenamiento vectorial de chunks de reglas
+- [data/](data/): material auxiliar y datos del proyecto
+- [docs/](docs/): documentación de APIs y referencias técnicas
 
-### Flujo trazado
+## Funcionalidades principales
 
-El sistema registra eventos clave en estas etapas:
+### 1. Búsqueda de reglas
 
-1. `request_received` / `health_check`
-2. `route_decision`
-3. `rules_search_started`
-4. `rules_search_completed`
-5. `rules_search_error`
-6. `cards_search_*` si aplica
-7. `card_detail_*` si aplica
+Permite hacer consultas en lenguaje natural sobre reglas del reglamento de MTG y recuperar fragmentos relevantes con puntuación y metadata.
 
-### Ejemplo de salida
+Ejemplos:
 
-```json
-{
-  "timestamp": "2026-08-23T11:37:46.649488Z",
-  "level": "INFO",
-  "logger": "mtg_helper.tools.search_rules",
-  "message": "rules_search_started",
-  "trace_id": "899c7cb3fda9",
-  "event": "rules_search_started",
-  "component": "search_rules",
-  "query": "phases of a turn",
-  "n_results": 2
-}
-```
+- “phases of a turn”
+- “combat damage rules”
+- “what happens when a creature blocks”
 
-```json
-{
-  "timestamp": "2026-08-23T11:38:08.022280Z",
-  "level": "INFO",
-  "logger": "mtg_helper.tools.search_rules",
-  "message": "rules_search_completed",
-  "trace_id": "899c7cb3fda9",
-  "event": "rules_search_completed",
-  "component": "search_rules",
-  "query": "phases of a turn",
-  "rule_ids": ["505.1a", "500.10a"],
-  "hit_count": 2,
-  "latency_ms": 21372.71,
-  "status": "success"
-}
-```
+### 2. Búsqueda de cartas
 
-### Implementación
+Se apoyan filtros como:
 
-La trazabilidad está centralizada en:
+- nombre
+- colores
+- tipos y subtipos
+- set
+- rareza
+- formato y legalidad
+- coste convertido (CMC)
+- texto o palabras clave
 
-- [logging_utils.py](logging_utils.py)
-- [main.py](main.py)
-- [tools/search_rules.py](tools/search_rules.py)
+Incluye validación local para evitar errores en combinaciones de filtros no compatibles.
 
-El formatter usa JSON y genera automáticamente un `trace_id` por ejecución. De esta forma puedes correlacionar eventos en una sola consulta y detectar si el fallo está en retrieval, routing o respuesta final.
+### 3. Detalle de carta
 
-### Uso recomendando para evaluación
+Se puede consultar información detallada de una carta por nombre o por multiverse_id.
 
-Para depurar el sistema en evaluación, conviene revisar el trace completo de una consulta en este orden:
+### 4. Trazabilidad JSON
 
-1. `route_decision`
-2. `rules_search_started`
-3. `rules_search_completed`
-4. `rule_ids` recuperadas
-5. respuesta final del agente
+Cada ejecución registra eventos relevantes con un trace_id común para correlacionar la cadena completa de llamadas. Esto ayuda a diagnosticar si un fallo está en routing, retrieval, filtros, llamadas a API o respuesta final.
 
-Si falta alguno de esos pasos, es un indicador muy claro de dónde está el fallo.
+Los logs se escriben en [logs/mtg_helper.jsonl](logs/mtg_helper.jsonl) y su destino se puede cambiar con la variable de entorno `MTG_JSON_LOG_PATH`.
 
-## Requisitos y ejecución
+## Requisitos
 
 - Python 3.11+
-- entorno virtual en `.venv`
+- entorno virtual .venv
 - dependencias de [requirements.txt](requirements.txt)
 
-### Validación rápida
+## Instalación
+
+Desde la raíz del proyecto:
+
+```bash
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Si necesitas variables de entorno, crea un archivo `.env` con los valores requeridos por tu configuración local.
+
+## Ejecución de la API
+
+Inicia la API con FastAPI/Uvicorn:
+
+```bash
+.\.venv\Scripts\python.exe -m uvicorn main:app --reload
+```
+
+Tras arrancar, puedes abrir:
+
+- http://localhost:8000/docs
+- http://localhost:8000/health
+
+## Endpoints disponibles
+
+### Health check
+
+```http
+GET /health
+```
+
+### Búsqueda de reglas
+
+```http
+GET /rules/search?q=phases of a turn&n_results=5
+```
+
+### Búsqueda de cartas
+
+```http
+GET /cards/search?name=ancestor%20sages&colors=W&game_format=Commander
+```
+
+### Detalle de carta
+
+```http
+GET /cards/detail?name=Ancestor%20Sages
+```
+
+## Servidor MCP para Copilot / agentes
+
+El proyecto expone tools para agentes a través de [mcp_server.py](mcp_server.py):
+
+- `mtg_search_rules`
+- `mtg_search_cards`
+- `mtg_get_card_details`
+
+Esto permite integrar el proyecto con Copilot Chat o agentes que usen MCP en VS Code.
+
+## Uso en VS Code / Copilot
+
+Para que funcione correctamente:
+
+1. Abre la carpeta raíz del proyecto en VS Code.
+2. Asegúrate de que GitHub Copilot esté activo.
+3. Verifica que el entorno virtual exista y que las dependencias estén instaladas.
+4. Si VS Code solicita confiar en el workspace, acepta.
+5. Si el MCP server no carga automáticamente, revisa la configuración del proyecto y reinicia la ventana.
+
+## Validación rápida
+
+Ejecuta la suite de pruebas:
 
 ```bash
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Esto permite comprobar que la trazabilidad y la búsqueda de reglas siguen funcionando correctamente.
+## Trazabilidad y depuración
 
-## Referencia de API de cartas
+La trazabilidad se centraliza en [logging_utils.py](logging_utils.py) y se emite en formato JSON para cada evento relevante.
 
-La guía compacta para uso del agente sobre la MTG API está en:
+Campos típicos:
 
-- [docs/api/mtg_api_agent_reference.md](docs/api/mtg_api_agent_reference.md)
+- timestamp
+- level
+- logger
+- message
+- trace_id
+- event
+- component
+- query
+- n_results
+- hit_count
+- rule_ids
+- latency_ms
+- status
+- error
 
-Incluye endpoints, filtros, paginación, límites, manejo de errores y recomendaciones de implementación para tools.
+Se guarda en [logs/mtg_helper.jsonl](logs/mtg_helper.jsonl). Para depurar una consulta concreta, sigue el mismo `trace_id` a través de todos los eventos.
 
-## Uso de agentes en Copilot (VS Code)
+## Estructura del repositorio
 
-Este repositorio ya incluye agentes de Copilot en `.github/agents/`:
-
-- `MTG Orchestrator`
-- `Card Search Agent`
-- `rules_interaction_agent`
-
-Al abrir la carpeta en VS Code, Copilot suele detectarlos automáticamente. No hace falta instalarlos uno por uno.
-
-### Lo que sí debes preparar
-
-1. Tener GitHub Copilot activo en VS Code.
-2. Abrir este workspace (no solo archivos sueltos).
-3. Confiar en el workspace si VS Code lo solicita.
-4. Tener el entorno virtual `.venv` creado e instalar dependencias:
-
-```bash
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```text
+.
+├── main.py
+├── mcp_server.py
+├── logging_utils.py
+├── requirements.txt
+├── README.md
+├── conftest.py
+├── tools/
+│   ├── search_cards.py
+│   └── search_rules.py
+├── data/
+├── docs/
+├── ingestion/
+├── logs/
+├── tests/
+├── vector_store/
+└── APARTADO 2/
 ```
 
-### MCP server (tools del agente)
+## Documentación relacionada
 
-La conexión de tools está definida en `.vscode/mcp.json` y usa:
+- [docs/api/mtg_api_agent_reference.md](docs/api/mtg_api_agent_reference.md)
+- [APARTADO 2/enunciado.md](APARTADO%202/enunciado.md)
+- [APARTADO 2/code_review.md](APARTADO%202/code_review.md)
 
-- Python: `${workspaceFolder}\\.venv\\Scripts\\python.exe`
-- Servidor: `${workspaceFolder}\\mcp_server.py`
+## Notas
 
-Esto significa que los agentes podrán usar tools (`mtg_search_cards`, `mtg_search_rules`, `mtg_get_card_details`) cuando el MCP server esté permitido/iniciado por Copilot en VS Code.
-
-Si Copilot pide confirmación para habilitar tools o arrancar el servidor MCP, acepta el prompt.
-
-### Verificación rápida
-
-1. Abre Copilot Chat en este workspace.
-2. Invoca un agente (por ejemplo, `MTG Orchestrator`) o haz una consulta de reglas/cartas.
-3. Comprueba que responde usando búsqueda de reglas/cartas (no solo texto genérico).
-4. Si falla, revisa que existe `.venv` y que `requirements.txt` está instalado.
-
-### Diagnóstico rápido si no aparecen agentes
-
-- Verifica que existen los archivos en `.github/agents/*.agent.md`.
-- Recarga la ventana de VS Code (`Developer: Reload Window`).
-- Asegúrate de estar en la carpeta raíz del proyecto `turing`.
+Este repositorio está pensado como proyecto de demostración y desarrollo de un agente de MTG con retrieval, filtros y herramientas MCP. Puede ampliarse con más fuentes de datos, mejor prompt engineering o una capa de agente más completo con memoria y orquestación.
